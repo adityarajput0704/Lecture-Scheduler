@@ -44,10 +44,11 @@ ORM, separate frontend server, JavaScript build system, or Node.js requirement.
   `UNIQUE (instructor_id, date)`, across all courses. A conflicting request
   returns HTTP `409`. Start time is required; duration and buffer time are not
   modeled.
-- **Optional course images:** Images are optional. Uploaded images must be JPG
-  or PNG, are limited to 5 MB, and are saved with a UUID filename. The backend
-  checks the declared content type and file signature. Courses without an
-  image store an empty string in the `image` column and display a placeholder.
+- **Optional course images:** Images are optional. JPG and PNG uploads are
+  limited to 5 MB and checked against their file signatures. Image bytes,
+  original filename, and MIME type are stored in PostgreSQL (`BYTEA`); the
+  frontend fetches them from `GET /courses/{course_id}/image`. Nothing is
+  written to a persistent local uploads directory.
 - **PostgreSQL without an ORM:** SQL uses Psycopg's `%s` parameter placeholders
   for values. PostgreSQL handles identity IDs, foreign keys, case-insensitive
   email uniqueness, and lecture uniqueness.
@@ -71,7 +72,7 @@ ORM, separate frontend server, JavaScript build system, or Node.js requirement.
 | Password hashing | Python `hashlib.pbkdf2_hmac` with SHA-256 |
 | Frontend | Plain HTML, CSS, and browser JavaScript |
 | CSS framework | Bootstrap 5.3.3 via CDN |
-| Image uploads | FastAPI `UploadFile`, `python-multipart` |
+| Image uploads | FastAPI `UploadFile`, PostgreSQL `BYTEA`, `python-multipart` |
 
 Python 3.10 or newer is recommended. Dependencies are listed in
 [`requirements.txt`](requirements.txt); versions are not pinned. Bootstrap is
@@ -88,41 +89,24 @@ through npm.
     ├── main.py             # FastAPI app, routes, authentication, static mounts
     ├── database.py         # PostgreSQL connections and password hashing
     ├── schema.sql          # PostgreSQL tables, indexes, and constraints
+    ├── image_utils.py      # Image validation and safe filename handling
     ├── static/
     │   ├── index.html      # Single-page interface and frontend behavior
     │   └── app.css         # Application styles and theme tokens
-    └── uploads/            # Uploaded course images; created on startup
 ```
 
-PostgreSQL stores the application's structured data in the configured server.
-Uploaded files remain in `backend/uploads/`; back up that directory along with
-the PostgreSQL database.
+PostgreSQL stores application records and image bytes. The local `backend/uploads/`
+directory is not used by the application; uploads are stored in PostgreSQL.
+Existing SQLite databases and local image files are not imported or modified.
 
 ## Installation and local setup
 
-### 1. Install and start PostgreSQL
+### 1. Create a Neon database
 
-Install PostgreSQL for your operating system and make sure its server is
-running. Use an existing database or create a dedicated role and database. For
-a local server, open `psql` as a PostgreSQL administrator:
-
-```sh
-psql -U postgres -d postgres
-```
-
-Then create the application role and database (choose a strong password when
-prompted):
-
-```sql
-CREATE ROLE lecture_scheduler LOGIN;
-\password lecture_scheduler
-CREATE DATABASE lecture_scheduler OWNER lecture_scheduler;
-\q
-```
-
-If your PostgreSQL service uses a different host, port, role, or database,
-adjust the connection URL in the next step. For a hosted service, use the
-provider's PostgreSQL connection URL and required SSL options.
+Create a Neon project and database, then copy its PostgreSQL connection string
+from the Neon dashboard. Use the SSL-enabled connection string and keep it
+private. The app creates or upgrades its tables during startup; no manual schema
+import is needed.
 
 ### 2. Create a Python environment and install dependencies
 
@@ -153,7 +137,7 @@ Set these variables in the same terminal that will start Uvicorn. Example for
 macOS/Linux:
 
 ```sh
-export DATABASE_URL="postgresql://lecture_scheduler:your_password@localhost:5432/lecture_scheduler"
+export DATABASE_URL="postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require"
 export ADMIN_EMAIL="admin@example.com"
 export ADMIN_PASSWORD="replace-with-a-strong-password"
 export SESSION_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -162,7 +146,7 @@ export SESSION_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(
 Example for Windows PowerShell:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://lecture_scheduler:your_password@localhost:5432/lecture_scheduler"
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require"
 $env:ADMIN_EMAIL = "admin@example.com"
 $env:ADMIN_PASSWORD = "replace-with-a-strong-password"
 $env:SESSION_SECRET = (python -c "import secrets; print(secrets.token_urlsafe(32))")
@@ -219,8 +203,9 @@ columns for IDs and Psycopg dictionary rows for named field access.
 ### `courses`
 
 - `name`, `level`, and `description`.
-- `image`: UUID-based uploaded filename, or an empty string when the course
-  has no image.
+- `image_data`: optional image bytes stored as PostgreSQL `BYTEA`.
+- `image_filename` and `image_mime_type`: original filename and validated MIME
+  type for the stored image.
 
 ### `lectures`
 
@@ -231,17 +216,11 @@ columns for IDs and Psycopg dictionary rows for named field access.
   instructor/date lookups.
 - Course and instructor foreign keys cascade on deletion.
 
-### SQLite data is not imported
+### Existing SQLite data
 
-This conversion starts with an empty PostgreSQL database as requested. The
-application does not read or copy data from the old `backend/database.db`.
-That SQLite file is left untouched, but it is no longer used by the app. The
-new PostgreSQL database is created from `schema.sql` on startup, and the admin
-account is created from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
-
-The application does not currently include an automated SQLite-to-PostgreSQL
-data migration or general schema migration framework. Back up the PostgreSQL
-database before manually changing its schema.
+The application does not import SQLite records or local image files. It creates
+the PostgreSQL schema on startup; existing SQLite databases and files are left
+untouched and are not used by the app.
 
 ## API overview
 
@@ -257,10 +236,10 @@ routes that require authentication also enforce the role server-side.
 | `GET /instructors` | Admin | List instructor IDs, names, and emails |
 | `GET /courses` | Admin | List courses and optional image URLs |
 | `POST /courses` | Admin | Create a course; `image` file is optional |
+| `GET /courses/{course_id}/image` | Public | Retrieve a course image from PostgreSQL |
 | `POST /lectures` | Admin | Schedule a lecture |
 | `GET /lectures` | Admin | List all lectures |
 | `GET /my-lectures` | Instructor | List only the signed-in instructor's lectures |
-| `GET /uploads/{filename}` | Public static file | Serve an uploaded course image |
 
 ### Course creation fields
 
@@ -303,8 +282,14 @@ unique PostgreSQL constraint enforces this rule even for simultaneous requests.
 - Use a strong, stable `SESSION_SECRET` and enable `COOKIE_HTTPS_ONLY=true`
   when serving over HTTPS.
 - `--reload` is for local development. Use a production process manager and
-  HTTPS for deployment. Configure PostgreSQL networking, credentials, backups,
-  and SSL according to your hosting environment.
+  HTTPS for deployment. Keep the Neon connection string, admin password, and
+  session secret in the hosting provider's environment configuration.
+- For Render, set the build command to `pip install -r requirements.txt` and
+  the start command to `cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT`.
+  Configure `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a stable
+  `SESSION_SECRET`; set `COOKIE_HTTPS_ONLY=true` for the deployed HTTPS site.
+- Uploaded images persist in Neon alongside course records, so deployment
+  restarts and redeploys do not depend on Render's local filesystem.
 - Bootstrap is downloaded from jsDelivr, so the browser needs network access
   to load it. Application-specific styles are served locally.
-- Back up the PostgreSQL database and `backend/uploads/` directory.
+- Back up the PostgreSQL database, including its `BYTEA` image data.

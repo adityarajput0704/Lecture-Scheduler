@@ -1,30 +1,25 @@
 import datetime
 import os
 import secrets
-import uuid
 from contextlib import closing
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import psycopg
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from database import get_db_connection, hash_pw, init_db, verify_pw
+from image_utils import MAX_IMAGE_SIZE, is_valid_image, safe_image_filename
 
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
-UPLOAD_DIR = BASE_DIR / "uploads"
-MAX_IMAGE_SIZE = 5 * 1024 * 1024
-IMAGE_FORMATS = {
-    "image/jpeg": (".jpg", b"\xff\xd8\xff"),
-    "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
-}
 
 init_db()
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="Online Lecture Scheduler")
 app.add_middleware(
@@ -143,15 +138,57 @@ async def list_courses(request: Request):
     require_role(request, "admin")
     with closing(get_db_connection()) as connection:
         courses = connection.execute(
-            "SELECT id, name, level, description, image FROM courses ORDER BY name"
+            """
+            SELECT id, name, level, description,
+                   image_data IS NOT NULL AS has_image
+            FROM courses
+            ORDER BY name
+            """
         ).fetchall()
     return [
         {
-            **dict(course),
-            "image_url": f"/uploads/{course['image']}" if course["image"] else None,
+            "id": course["id"],
+            "name": course["name"],
+            "level": course["level"],
+            "description": course["description"],
+            "image_url": (
+                f"/courses/{course['id']}/image" if course["has_image"] else None
+            ),
         }
         for course in courses
     ]
+
+
+@app.get("/courses/{course_id}/image")
+async def get_course_image(course_id: int):
+    with closing(get_db_connection()) as connection:
+        course = connection.execute(
+            """
+            SELECT image_data, image_filename, image_mime_type
+            FROM courses
+            WHERE id = %s
+            """,
+            (course_id,),
+        ).fetchone()
+
+    if course is None or course["image_data"] is None:
+        raise HTTPException(status_code=404, detail="Course image not found")
+
+    image_data = bytes(course["image_data"])
+    if not is_valid_image(course["image_mime_type"], image_data):
+        raise HTTPException(status_code=500, detail="Stored course image is invalid")
+
+    image_filename = safe_image_filename(course["image_filename"] or "course-image")
+    return Response(
+        content=image_data,
+        media_type=course["image_mime_type"],
+        headers={
+            "Content-Disposition": (
+                f"inline; filename*=UTF-8''{quote(image_filename, safe='')}"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.post("/courses", status_code=201)
@@ -163,57 +200,53 @@ async def create_course(
     image: Optional[UploadFile] = File(None),
 ):
     require_role(request, "admin")
-    image_bytes = b""
-    filename = ""
-    image_path: Optional[Path] = None
+    image_bytes: Optional[bytes] = None
+    image_filename: Optional[str] = None
+    image_mime_type: Optional[str] = None
 
     if image is not None:
         try:
-            image_bytes = await image.read(MAX_IMAGE_SIZE + 1)
+            uploaded_bytes = await image.read(MAX_IMAGE_SIZE + 1)
         finally:
             await image.close()
 
         if image.filename:
-            image_format = IMAGE_FORMATS.get(image.content_type or "")
-            if (
-                image_format is None
-                or len(image_bytes) > MAX_IMAGE_SIZE
-                or not image_bytes.startswith(image_format[1])
-            ):
+            if not is_valid_image(image.content_type, uploaded_bytes):
                 raise HTTPException(
                     status_code=400,
                     detail="Upload a valid JPG or PNG image no larger than 5 MB",
                 )
-            filename = f"{uuid.uuid4()}{image_format[0]}"
-            image_path = UPLOAD_DIR / filename
-        elif image_bytes:
+            image_bytes = uploaded_bytes
+            image_filename = safe_image_filename(image.filename)
+            image_mime_type = image.content_type
+        elif uploaded_bytes:
             raise HTTPException(
                 status_code=400,
                 detail="Upload a valid JPG or PNG image",
             )
 
     try:
-        if image_path is not None:
-            image_path.write_bytes(image_bytes)
         with closing(get_db_connection()) as connection:
             cursor = connection.execute(
                 """
-                INSERT INTO courses (name, level, description, image)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO courses
+                    (name, level, description, image_data, image_filename, image_mime_type)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (name.strip(), level.strip(), description.strip(), filename),
+                (
+                    name.strip(),
+                    level.strip(),
+                    description.strip(),
+                    image_bytes,
+                    image_filename,
+                    image_mime_type,
+                ),
             )
-            connection.commit()
             course_id = cursor.fetchone()["id"]
+            connection.commit()
     except psycopg.IntegrityError as exc:
-        if image_path is not None:
-            image_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="Course creation failed") from exc
-    except OSError:
-        if image_path is not None:
-            image_path.unlink(missing_ok=True)
-        raise
 
     return {"id": course_id, "message": "Course created successfully"}
 
@@ -303,5 +336,4 @@ async def my_lectures(request: Request):
     return [dict(lecture) for lecture in lectures]
 
 
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

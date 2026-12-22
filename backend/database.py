@@ -46,17 +46,35 @@ def get_db_connection() -> psycopg.Connection:
     return psycopg.connect(database_url, row_factory=dict_row)
 
 
+def init_schema() -> None:
+    with closing(get_db_connection()) as connection:
+        for statement in SCHEMA_PATH.read_text(encoding="utf-8").split(";"):
+            if statement.strip():
+                connection.execute(statement)
+        legacy_image_column = connection.execute(
+            """
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'courses'
+              AND column_name = 'image'
+            """
+        ).fetchone()
+        if legacy_image_column is not None:
+            connection.execute(
+                "ALTER TABLE courses ALTER COLUMN image SET DEFAULT ''"
+            )
+        connection.commit()
+
+
 def init_db() -> None:
     admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
     admin_password = os.environ.get("ADMIN_PASSWORD", "")
     if bool(admin_email) != bool(admin_password):
         raise RuntimeError("Set both ADMIN_EMAIL and ADMIN_PASSWORD to create an admin.")
 
-    with closing(get_db_connection()) as connection:
-        for statement in SCHEMA_PATH.read_text(encoding="utf-8").split(";"):
-            if statement.strip():
-                connection.execute(statement)
-        if admin_email:
+    init_schema()
+    if admin_email:
+        with closing(get_db_connection()) as connection:
             connection.execute(
                 """
                 INSERT INTO users (email, password, role)
@@ -65,4 +83,4 @@ def init_db() -> None:
                 """,
                 (admin_email, hash_pw(admin_password)),
             )
-        connection.commit()
+            connection.commit()
