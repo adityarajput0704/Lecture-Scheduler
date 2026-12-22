@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lecture Scheduler</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="/app.css" rel="stylesheet">
+</head>
+<body>
+  <header class="topbar" id="app-header" hidden>
+    <a class="brand" id="brand" href="#/login">
+      <span>Online Lecture Scheduler</span>
+    </a>
+    <span class="role-badge" id="role-badge"></span>
+    <div class="header-actions" id="header-actions" hidden>
+      <button class="btn btn-sm btn-outline-secondary" id="logout" type="button">Sign out</button>
+    </div>
+  </header>
+  <nav class="admin-nav-bar" id="admin-nav" aria-label="Admin sections" hidden>
+    <button class="section-link" type="button" data-admin-nav="instructors">Instructors</button>
+    <button class="section-link" type="button" data-admin-nav="courses">Courses</button>
+    <button class="section-link" type="button" data-admin-nav="schedule">Schedule lecture</button>
+  </nav>
+
+  <main class="page-shell">
+    <section class="auth-layout" id="auth-view">
+      <div class="auth-card">
+        <h1>Online Lecture Scheduler</h1>
+        <p class="auth-subtitle" id="auth-subtitle">Sign in to your account</p>
+        <div class="auth-tabs" role="tablist" aria-label="Account options">
+          <button class="auth-tab active" type="button" data-auth-mode="login">Sign in</button>
+          <button class="auth-tab" type="button" data-auth-mode="register">Create instructor account</button>
+        </div>
+        <form id="login-form" class="auth-form">
+          <div>
+            <label class="form-label" for="login-email">Email address</label>
+            <input class="form-control" id="login-email" name="email" type="email" autocomplete="username" required>
+          </div>
+          <div>
+            <label class="form-label" for="login-password">Password</label>
+            <input class="form-control" id="login-password" name="password" type="password" autocomplete="current-password" required>
+          </div>
+          <button class="btn btn-primary btn-lg w-100" type="submit">Sign in</button>
+          <p class="form-hint">Admins and instructors use the same sign-in form.</p>
+        </form>
+        <form id="register-form" class="auth-form" hidden>
+          <div>
+            <label class="form-label" for="register-name">Full name</label>
+            <input class="form-control" id="register-name" name="name" type="text" maxlength="150" autocomplete="name" required>
+          </div>
+          <div>
+            <label class="form-label" for="register-email">Email address</label>
+            <input class="form-control" id="register-email" name="email" type="email" autocomplete="username" required>
+          </div>
+          <div>
+            <label class="form-label" for="register-password">Password</label>
+            <input class="form-control" id="register-password" name="password" type="password" minlength="8" autocomplete="new-password" required>
+            <div class="form-text">Use at least 8 characters. New accounts are instructors.</div>
+          </div>
+          <button class="btn btn-primary btn-lg w-100" type="submit">Create account</button>
+          <p class="form-hint">Already registered? Choose Sign in above.</p>
+        </form>
+      </div>
+    </section>
+
+    <section class="workspace" id="dashboard-view" hidden>
+      <div class="loading-indicator" id="loading-indicator" hidden>
+        <span class="loading-spinner" aria-hidden="true"></span>
+        Loading your schedule...
+      </div>
+      <section id="admin-workspace" hidden>
+        <section class="content-panel" data-admin-panel="courses" hidden>
+          <div class="row g-4">
+            <div class="col-lg-3">
+              <form class="content-card" id="course-form">
+                <h3 class="card-title">Add Course</h3>
+                <label class="form-label" for="course-name">Course name</label>
+                <input class="form-control mb-3" id="course-name" name="name" maxlength="150" required>
+                <label class="form-label" for="course-level">Level</label>
+                <select class="form-select mb-3" id="course-level" name="level" required>
+                  <option value="" selected disabled>Choose a level</option>
+                  <option>Beginner</option>
+                  <option>Intermediate</option>
+                  <option>Advanced</option>
+                </select>
+                <label class="form-label" for="course-description">Description</label>
+                <textarea class="form-control mb-3" id="course-description" name="description" maxlength="2000" rows="3"></textarea>
+                <label class="form-label" for="course-image">Course image (optional)</label>
+                <input class="form-control mb-2" id="course-image" name="image" type="file" accept="image/jpeg,image/png">
+                <div class="form-text mb-3">Optional. JPG or PNG, up to 5 MB.</div>
+                <div class="image-preview-wrap mb-3">
+                  <img id="course-image-preview" alt="Selected course image preview" hidden>
+                  <span id="course-image-placeholder">No image selected</span>
+                </div>
+                <button class="btn btn-primary w-100" type="submit">Save Course</button>
+              </form>
+            </div>
+            <div class="col-lg-9">
+              <h3 class="card-title">All Courses</h3>
+              <div class="course-grid" id="course-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="content-panel" data-admin-panel="schedule" hidden>
+          <div class="row g-4">
+            <div class="col-lg-4">
+              <form class="content-card" id="lecture-form">
+                <h3 class="card-title">Schedule Lecture</h3>
+                <label class="form-label" for="lecture-course">Course</label>
+                <select class="form-select mb-3" id="lecture-course" name="course_id" required></select>
+                <label class="form-label" for="lecture-batch">Batch name</label>
+                <input class="form-control mb-3" id="lecture-batch" name="batch_name" maxlength="150" required>
+                <label class="form-label" for="lecture-instructor">Instructor</label>
+                <select class="form-select mb-3" id="lecture-instructor" name="instructor_id" required></select>
+                <label class="form-label" for="lecture-start-time">Start time</label>
+                <input class="form-control mb-3" id="lecture-start-time" name="start_time" type="time" required>
+                <label class="form-label" for="lecture-date">Date</label>
+                <input class="form-control mb-4" id="lecture-date" name="date" type="date" required>
+                <button class="btn btn-primary w-100" type="submit">Add Lecture</button>
+              </form>
+            </div>
+            <div class="col-lg-8">
+              <div class="content-card">
+                <h3 class="card-title">All Lectures</h3>
+                <div class="table-responsive">
+                  <table class="table align-middle">
+                    <thead><tr><th>Date</th><th>Start time</th><th>Course</th><th>Batch</th><th>Instructor</th></tr></thead>
+                    <tbody id="lecture-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="content-panel" data-admin-panel="instructors" hidden>
+          <div class="content-card">
+            <div class="table-responsive">
+              <table class="table align-middle">
+                <thead><tr><th>Name</th><th>Email</th></tr></thead>
+                <tbody id="instructor-list"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <section id="instructor-workspace" hidden>
+        <h1 class="page-title">Your timetable</h1>
+        <div class="content-card">
+          <div class="table-responsive">
+            <table class="table align-middle mb-0">
+              <thead><tr><th>Course</th><th>Batch</th><th>Date</th><th>Start time</th></tr></thead>
+              <tbody id="my-lecture-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <dialog class="notice-dialog" id="notice-dialog" aria-labelledby="notice-title">
+    <div class="notice-dialog-content">
+      <span class="notice-icon" id="notice-icon" aria-hidden="true"></span>
+      <h2 id="notice-title">Notice</h2>
+      <p id="notice-message"></p>
+      <button class="btn btn-primary" id="notice-close" type="button">Got it</button>
+    </div>
+  </dialog>
+
+  <script>
+    let sessionRole = null;
+    const authView = document.querySelector("#auth-view");
+    const dashboardView = document.querySelector("#dashboard-view");
+    const appHeader = document.querySelector("#app-header");
+    const loadingIndicator = document.querySelector("#loading-indicator");
+    const imagePreview = document.querySelector("#course-image-preview");
+    const imagePlaceholder = document.querySelector("#course-image-placeholder");
+    const noticeDialog = document.querySelector("#notice-dialog");
+    const noticeTitle = document.querySelector("#notice-title");
+    const noticeMessage = document.querySelector("#notice-message");
+    const noticeIcon = document.querySelector("#notice-icon");
+    let imagePreviewUrl = null;
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, { credentials: "same-origin", ...options });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Request failed");
+      return result;
+    }
+
+    function showNotice(text, isError = false) {
+      noticeTitle.textContent = isError ? "Something needs attention" : "Done";
+      noticeMessage.textContent = text;
+      noticeIcon.textContent = isError ? "!" : "✓";
+      noticeDialog.classList.toggle("is-error", isError);
+      if (!noticeDialog.open) noticeDialog.showModal();
+    }
+
+    async function withBusyButton(button, busyText, action) {
+      const originalText = button.textContent;
+      button.disabled = true;
+      button.textContent = busyText;
+      try {
+        return await action();
+      } finally {
+        button.disabled = false;
+        button.textContent = originalText;
+      }
+    }
+
+    function setLoading(isLoading) {
+      loadingIndicator.hidden = !isLoading;
+    }
+
+    function navigate(route, replace = false) {
+      const method = replace ? "replaceState" : "pushState";
+      window.history[method](null, "", `#/${route}`);
+      renderRoute();
+    }
+
+    function renderRoute() {
+      let route = window.location.hash.replace(/^#\/?/, "") || "login";
+      if (!sessionRole) {
+        if (route !== "register") route = "login";
+        if (window.location.hash !== `#/${route}`) {
+          window.history.replaceState(null, "", `#/${route}`);
+        }
+        appHeader.hidden = true;
+        document.querySelector("#admin-nav").hidden = true;
+        authView.hidden = false;
+        dashboardView.hidden = true;
+        document.querySelector("#login-form").hidden = route !== "login";
+        document.querySelector("#register-form").hidden = route !== "register";
+        document.querySelector("#auth-subtitle").textContent =
+          route === "login" ? "Sign in to your account" : "Create your instructor account";
+        for (const tab of document.querySelectorAll("[data-auth-mode]")) {
+          const active = tab.dataset.authMode === route;
+          tab.classList.toggle("active", active);
+          tab.setAttribute("aria-selected", String(active));
+        }
+        return;
+      }
+
+      const validAdminRoute = /^admin\/(courses|schedule|instructors)$/.test(route);
+      if (sessionRole === "admin" && !validAdminRoute) route = "admin/courses";
+      if (sessionRole === "instructor" && route !== "instructor") route = "instructor";
+      if (window.location.hash !== `#/${route}`) {
+        window.history.replaceState(null, "", `#/${route}`);
+      }
+
+      authView.hidden = true;
+      dashboardView.hidden = false;
+      appHeader.hidden = false;
+      document.querySelector("#admin-nav").hidden = sessionRole !== "admin";
+      document.querySelector("#header-actions").hidden = false;
+      document.querySelector("#role-badge").textContent =
+        sessionRole === "admin" ? "Admin" : "Instructor";
+      document.querySelector("#admin-workspace").hidden = sessionRole !== "admin";
+      document.querySelector("#instructor-workspace").hidden = sessionRole !== "instructor";
+
+      if (sessionRole === "admin") {
+        const activePanel = route.split("/")[1];
+        for (const panel of document.querySelectorAll("[data-admin-panel]")) {
+          panel.hidden = panel.dataset.adminPanel !== activePanel;
+        }
+        for (const button of document.querySelectorAll("[data-admin-nav]")) {
+          const active = button.dataset.adminNav === activePanel;
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-current", active ? "page" : "false");
+        }
+      }
+    }
+
+    function setOptions(select, items, placeholder, label) {
+      select.replaceChildren();
+      const emptyOption = document.createElement("option");
+      emptyOption.value = "";
+      emptyOption.textContent = placeholder;
+      emptyOption.disabled = true;
+      emptyOption.selected = true;
+      select.append(emptyOption);
+      for (const item of items) {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = label(item);
+        select.append(option);
+      }
+    }
+
+    function fillRows(body, rows, columns, emptyMessage) {
+      body.replaceChildren();
+      if (rows.length === 0) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = columns.length;
+        cell.className = "empty-cell";
+        cell.textContent = emptyMessage;
+        row.append(cell);
+        body.append(row);
+        return;
+      }
+      for (const item of rows) {
+        const row = document.createElement("tr");
+        for (const column of columns) {
+          const cell = document.createElement("td");
+          cell.textContent = column === "start_time"
+            ? formatStartTime(item[column])
+            : item[column];
+          row.append(cell);
+        }
+        body.append(row);
+      }
+    }
+
+    function resetImagePreview() {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+      imagePreviewUrl = null;
+      imagePreview.removeAttribute("src");
+      imagePreview.hidden = true;
+      imagePlaceholder.hidden = false;
+    }
+
+    function formatStartTime(value) {
+      if (!value) return "Time not set";
+      const [hour, minute] = value.split(":").map(Number);
+      const period = hour >= 12 ? "PM" : "AM";
+      return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${period}`;
+    }
+
+    async function loadAdminData() {
+      setLoading(true);
+      try {
+        const [instructors, courses, lectures] = await Promise.all([
+          api("/instructors"), api("/courses"), api("/lectures")
+        ]);
+        const instructorRows = instructors.map((instructor) => ({
+          ...instructor,
+          name: instructor.name || "Name not provided"
+        }));
+        setOptions(
+          document.querySelector("#lecture-instructor"),
+          instructorRows,
+          "Choose an instructor",
+          (item) => `${item.name} (${item.email})`
+        );
+        setOptions(
+          document.querySelector("#lecture-course"),
+          courses,
+          "Choose a course",
+          (item) => item.name
+        );
+
+        fillRows(
+          document.querySelector("#instructor-list"),
+          instructorRows,
+          ["name", "email"],
+          "No instructor accounts yet."
+        );
+
+        const courseList = document.querySelector("#course-list");
+        courseList.replaceChildren();
+        if (courses.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "empty-state";
+          empty.textContent = "Your course catalog is empty. Add a course to get started.";
+          courseList.append(empty);
+        }
+        for (const course of courses) {
+          const card = document.createElement("article");
+          card.className = "course-card";
+          if (course.image_url) {
+            const image = document.createElement("img");
+            image.src = course.image_url;
+            image.alt = course.name;
+            image.loading = "lazy";
+            image.addEventListener("error", () => {
+              const placeholder = document.createElement("div");
+              placeholder.className = "course-image-placeholder";
+              placeholder.textContent = "Course image unavailable";
+              image.replaceWith(placeholder);
+            }, { once: true });
+            card.append(image);
+          } else {
+            const placeholder = document.createElement("div");
+            placeholder.className = "course-image-placeholder";
+            placeholder.textContent = "No course image";
+            card.append(placeholder);
+          }
+          const details = document.createElement("div");
+          details.className = "course-card-body";
+          const title = document.createElement("h3");
+          title.textContent = course.name;
+          const level = document.createElement("span");
+          level.className = "small-badge";
+          level.textContent = course.level;
+          const description = document.createElement("p");
+          description.textContent = course.description || "No description provided.";
+          const addLecture = document.createElement("button");
+          addLecture.className = "btn btn-outline-primary btn-sm";
+          addLecture.type = "button";
+          addLecture.textContent = "Add Lecture";
+          addLecture.addEventListener("click", () => {
+            navigate("admin/schedule");
+            document.querySelector("#lecture-course").value = String(course.id);
+          });
+          const courseActions = document.createElement("div");
+          courseActions.className = "course-card-actions";
+          courseActions.append(level, addLecture);
+          details.append(title, description, courseActions);
+          card.append(details);
+          courseList.append(card);
+        }
+
+        fillRows(
+          document.querySelector("#lecture-rows"),
+          lectures,
+          ["date", "start_time", "course_name", "batch_name", "instructor_email"],
+          "No lectures scheduled yet."
+        );
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function loadInstructorLectures() {
+      setLoading(true);
+      try {
+        const lectures = await api("/my-lectures");
+        fillRows(
+          document.querySelector("#my-lecture-rows"),
+          lectures,
+          ["course_name", "batch_name", "date", "start_time"],
+          "You have no lectures scheduled yet."
+        );
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    document.querySelectorAll("[data-auth-mode]").forEach((button) => {
+      button.addEventListener("click", () => {
+        navigate(button.dataset.authMode);
+      });
+    });
+
+    document.querySelectorAll("[data-admin-nav]").forEach((button) => {
+      button.addEventListener("click", () => navigate(`admin/${button.dataset.adminNav}`));
+    });
+
+    document.querySelector("#brand").addEventListener("click", (event) => {
+      event.preventDefault();
+      navigate(sessionRole === "admin" ? "admin/courses" : sessionRole || "login");
+    });
+
+    document.querySelector("#login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type="submit"]');
+      try {
+        await withBusyButton(button, "Signing in...", async () => {
+          const result = await api("/login", {
+            method: "POST",
+            body: new FormData(form)
+          });
+          sessionRole = result.role;
+          navigate(sessionRole === "admin" ? "admin/courses" : "instructor");
+          if (sessionRole === "admin") await loadAdminData();
+          else await loadInstructorLectures();
+        });
+      } catch (error) {
+        showNotice(error.message, true);
+      }
+    });
+
+    document.querySelector("#register-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type="submit"]');
+      try {
+        const result = await withBusyButton(button, "Creating account...", () =>
+          api("/register", {
+            method: "POST",
+            body: new FormData(form)
+          })
+        );
+        form.reset();
+        navigate("login");
+        showNotice(`${result.message}. You can now sign in.`);
+      } catch (error) {
+        showNotice(error.message, true);
+      }
+    });
+
+    document.querySelector("#course-image").addEventListener("change", (event) => {
+      const file = event.currentTarget.files[0];
+      if (!file) {
+        resetImagePreview();
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        event.currentTarget.value = "";
+        resetImagePreview();
+        showNotice("Choose an image smaller than 5 MB.", true);
+        return;
+      }
+      if (!["image/jpeg", "image/png"].includes(file.type)) {
+        event.currentTarget.value = "";
+        resetImagePreview();
+        showNotice("Choose a JPG or PNG image.", true);
+        return;
+      }
+      resetImagePreview();
+      imagePreviewUrl = URL.createObjectURL(file);
+      imagePreview.src = imagePreviewUrl;
+      imagePreview.hidden = false;
+      imagePlaceholder.hidden = true;
+    });
+
+    document.querySelector("#course-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type="submit"]');
+      try {
+        await withBusyButton(button, "Saving course...", async () => {
+          const formData = new FormData(form);
+          if (!form.querySelector("#course-image").files.length) {
+            formData.delete("image");
+          }
+          await api("/courses", {
+            method: "POST",
+            body: formData
+          });
+          form.reset();
+          resetImagePreview();
+          await loadAdminData();
+        });
+        showNotice("Course added successfully.");
+      } catch (error) {
+        showNotice(error.message, true);
+      }
+    });
+
+    document.querySelector("#lecture-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type="submit"]');
+      try {
+        await withBusyButton(button, "Adding lecture...", async () => {
+          await api("/lectures", {
+            method: "POST",
+            body: new FormData(form)
+          });
+          form.reset();
+          await loadAdminData();
+        });
+        showNotice("Lecture scheduled successfully.");
+      } catch (error) {
+        showNotice(error.message, true);
+      }
+    });
+
+    document.querySelector("#logout").addEventListener("click", async () => {
+      try {
+        await api("/logout", { method: "POST" });
+        sessionRole = null;
+        navigate("login");
+      } catch (error) {
+        showNotice(error.message, true);
+      }
+    });
+
+    document.querySelector("#notice-close").addEventListener("click", () => {
+      noticeDialog.close();
+    });
+
+    noticeDialog.addEventListener("click", (event) => {
+      if (event.target === noticeDialog) noticeDialog.close();
+    });
+
+    window.addEventListener("popstate", renderRoute);
+
+    async function initialize() {
+      let result;
+      try {
+        result = await api("/session");
+      } catch {
+        sessionRole = null;
+        renderRoute();
+        return;
+      }
+
+      sessionRole = result.role;
+      renderRoute();
+      try {
+        if (sessionRole === "admin") await loadAdminData();
+        else await loadInstructorLectures();
+      } catch (error) {
+        showNotice(error.message, true);
+      }
+    }
+
+    initialize();
+  </script>
+</body>
+</html>
