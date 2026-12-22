@@ -1,12 +1,12 @@
 import datetime
 import os
 import secrets
-import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
 from typing import Optional
 
+import psycopg
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
@@ -42,7 +42,7 @@ def require_role(request: Request, role: str) -> int:
 
     with closing(get_db_connection()) as connection:
         user = connection.execute(
-            "SELECT role FROM users WHERE id = ?", (user_id,)
+            "SELECT role FROM users WHERE id = %s", (user_id,)
         ).fetchone()
     if user is None or user["role"] != role:
         request.session.clear()
@@ -69,12 +69,12 @@ async def register(
             connection.execute(
                 """
                 INSERT INTO users (name, email, password, role)
-                VALUES (?, ?, ?, 'instructor')
+                VALUES (%s, %s, %s, 'instructor')
                 """,
                 (normalized_name, normalized_email, hash_pw(password)),
             )
             connection.commit()
-        except sqlite3.IntegrityError as exc:
+        except psycopg.IntegrityError as exc:
             raise HTTPException(status_code=409, detail="Email already exists") from exc
     return {"message": "Instructor account created"}
 
@@ -87,7 +87,7 @@ async def login(
 ):
     with closing(get_db_connection()) as connection:
         user = connection.execute(
-            "SELECT id, password, role FROM users WHERE email = ?",
+            "SELECT id, password, role FROM users WHERE email = %s",
             (email.strip().lower(),),
         ).fetchone()
 
@@ -116,7 +116,7 @@ async def get_session(request: Request):
 
     with closing(get_db_connection()) as connection:
         user = connection.execute(
-            "SELECT role FROM users WHERE id = ?", (user_id,)
+            "SELECT role FROM users WHERE id = %s", (user_id,)
         ).fetchone()
     if user is None or user["role"] != role:
         request.session.clear()
@@ -132,7 +132,7 @@ async def list_instructors(request: Request):
             """
             SELECT id, name, email FROM users
             WHERE role = 'instructor'
-            ORDER BY name COLLATE NOCASE, email
+            ORDER BY lower(name), email
             """
         ).fetchall()
     return [dict(instructor) for instructor in instructors]
@@ -199,13 +199,14 @@ async def create_course(
             cursor = connection.execute(
                 """
                 INSERT INTO courses (name, level, description, image)
-                VALUES (?, ?, ?, ?)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id
                 """,
                 (name.strip(), level.strip(), description.strip(), filename),
             )
             connection.commit()
-            course_id = cursor.lastrowid
-    except sqlite3.IntegrityError as exc:
+            course_id = cursor.fetchone()["id"]
+    except psycopg.IntegrityError as exc:
         if image_path is not None:
             image_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="Course creation failed") from exc
@@ -229,7 +230,7 @@ async def create_lecture(
     require_role(request, "admin")
     with closing(get_db_connection()) as connection:
         instructor = connection.execute(
-            "SELECT 1 FROM users WHERE id = ? AND role = 'instructor'",
+            "SELECT 1 FROM users WHERE id = %s AND role = 'instructor'",
             (instructor_id,),
         ).fetchone()
         if instructor is None:
@@ -240,22 +241,22 @@ async def create_lecture(
                 """
                 INSERT INTO lectures
                     (course_id, batch_name, instructor_id, date, start_time)
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (%s, %s, %s, %s, %s)
                 """,
                 (
                     course_id,
                     batch_name.strip(),
                     instructor_id,
-                    lecture_date.isoformat(),
-                    start_time.isoformat(timespec="minutes"),
+                    lecture_date,
+                    start_time,
                 ),
             )
             connection.commit()
-        except sqlite3.IntegrityError as exc:
+        except psycopg.IntegrityError as exc:
             connection.rollback()
             conflict = connection.execute(
-                "SELECT 1 FROM lectures WHERE instructor_id = ? AND date = ?",
-                (instructor_id, lecture_date.isoformat()),
+                "SELECT 1 FROM lectures WHERE instructor_id = %s AND date = %s",
+                (instructor_id, lecture_date),
             ).fetchone()
             if conflict is not None:
                 raise HTTPException(
@@ -294,7 +295,7 @@ async def my_lectures(request: Request):
                    l.start_time
             FROM lectures AS l
             JOIN courses AS c ON c.id = l.course_id
-            WHERE l.instructor_id = ?
+            WHERE l.instructor_id = %s
             ORDER BY l.date, l.start_time, c.name, l.batch_name
             """,
             (instructor_id,),

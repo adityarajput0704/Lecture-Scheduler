@@ -2,13 +2,14 @@ import hashlib
 import hmac
 import os
 import secrets
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import psycopg
+from psycopg.rows import dict_row
+
 
 BASE_DIR = Path(__file__).resolve().parent
-DATABASE_PATH = Path(os.environ.get("DATABASE_PATH", BASE_DIR / "database.db"))
 SCHEMA_PATH = BASE_DIR / "schema.sql"
 PASSWORD_ITERATIONS = 600_000
 
@@ -38,40 +39,29 @@ def verify_pw(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
-def get_db_connection() -> sqlite3.Connection:
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+def get_db_connection() -> psycopg.Connection:
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if not database_url:
+        raise RuntimeError("Set DATABASE_URL to connect to PostgreSQL.")
+    return psycopg.connect(database_url, row_factory=dict_row)
 
 
 def init_db() -> None:
-    admin_email = os.environ.get("ADMIN_EMAIL", "").strip()
+    admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
     admin_password = os.environ.get("ADMIN_PASSWORD", "")
     if bool(admin_email) != bool(admin_password):
         raise RuntimeError("Set both ADMIN_EMAIL and ADMIN_PASSWORD to create an admin.")
 
     with closing(get_db_connection()) as connection:
-        connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
-        user_columns = {
-            column["name"]
-            for column in connection.execute("PRAGMA table_info(users)")
-        }
-        if "name" not in user_columns:
-            connection.execute(
-                "ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''"
-            )
-        lecture_columns = {
-            column["name"]
-            for column in connection.execute("PRAGMA table_info(lectures)")
-        }
-        if "start_time" not in lecture_columns:
-            connection.execute("ALTER TABLE lectures ADD COLUMN start_time TEXT")
+        for statement in SCHEMA_PATH.read_text(encoding="utf-8").split(";"):
+            if statement.strip():
+                connection.execute(statement)
         if admin_email:
             connection.execute(
                 """
-                INSERT OR IGNORE INTO users (email, password, role)
-                VALUES (?, ?, 'admin')
+                INSERT INTO users (email, password, role)
+                VALUES (%s, %s, 'admin')
+                ON CONFLICT DO NOTHING
                 """,
                 (admin_email, hash_pw(admin_password)),
             )
